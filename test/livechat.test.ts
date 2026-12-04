@@ -17,7 +17,7 @@ test('script tag escapes attributes and adds the verified visitor', () => {
   const tag = liveChatScriptTag({ workspace: 'ws_1', user: { id: 42, name: 'A "B" <c>' }, identitySecret: 'idsecret', launcher: false, nonce: 'n1' });
   assert.equal(
     tag,
-    `<script async src="https://chat.hibira.io/w/v1.js" data-workspace="ws_1" data-launcher="none" data-user-id="42" data-user-hash="${hash}" data-user-name="A &quot;B&quot; &lt;c&gt;" nonce="n1"></script>`,
+    `<script async src="https://api.hibira.io/live-chat/w/v1.js" data-workspace="ws_1" data-launcher="none" data-user-id="42" data-user-hash="${hash}" data-user-name="A &quot;B&quot; &lt;c&gt;" nonce="n1"></script>`,
   );
   assert.equal(liveChatScriptTag({ workspace: '' }), '');
   assert.doesNotMatch(liveChatScriptTag({ workspace: 'ws_1', user: { id: 42 } }), /user-hash/);

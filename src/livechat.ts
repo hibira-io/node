@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
 
-export const LIVE_CHAT_SCRIPT_URL = 'https://chat.hibira.io/w/v1.js';
+export const LIVE_CHAT_SCRIPT_URL = 'https://api.hibira.io/live-chat/w/v1.js';
 
 export interface LiveChatUser {
   id: string | number;
