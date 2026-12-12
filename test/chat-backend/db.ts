@@ -20,7 +20,11 @@ export function testDb(kind = process.env.CHAT_DB ?? 'sqlite'): Kysely<any> {
 
 export function hasDriver(kind = process.env.CHAT_DB ?? 'sqlite'): boolean {
   try {
-    if (kind === 'sqlite') new (require('better-sqlite3'))(':memory:').close();
+    if (kind === 'sqlite') {
+      // better-sqlite3 13 is built for Node 22+ (older Node CI jobs install without its build).
+      if (Number(process.versions.node.split('.')[0]) < 22) return false;
+      new (require('better-sqlite3'))(':memory:').close();
+    }
     else require(kind === 'postgres' ? 'pg' : 'mysql2');
     return true;
   } catch {

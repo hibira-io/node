@@ -110,6 +110,15 @@ const ROUTES: Array<{ method: string; re: RegExp; write: boolean; run: Handler }
   { method: 'GET', re: new RegExp(`^/conversations/${SEG}/search$`), write: false, run: async (s, c, [id], r) => ok(await s.search(c, id, r.query.q)) },
 ];
 
+/** Strips leading and trailing slashes without a regex (linear on any input). */
+export function trimSlashes(p: string): string {
+  let start = 0;
+  let end = p.length;
+  while (start < end && p.charCodeAt(start) === 47) start++;
+  while (end > start && p.charCodeAt(end - 1) === 47) end--;
+  return p.slice(start, end);
+}
+
 export function errorResponse(e: unknown): ChatResponse {
   if (e instanceof ChatError) return { status: e.status, body: e.toJSON(), headers: e.headers };
   return { status: 500, body: { error: { code: 'error', message: 'Something went wrong.' } } };
@@ -123,7 +132,7 @@ export async function handleChatRequest(
   options: { rateLimit?: RateLimitOptions | false; limiter?: MemoryRateLimiter; onError?: (e: unknown) => void } = {},
 ): Promise<ChatResponse> {
   const headers = { 'X-Hibira-Chat-Spec': '1.1' };
-  const path = ('/' + req.path.replace(/^\/+/, '')).replace(/\/+$/, '') || '/';
+  const path = '/' + trimSlashes(req.path);
   const method = req.method.toUpperCase();
   const candidates = ROUTES.filter((r) => r.re.test(path));
   try {

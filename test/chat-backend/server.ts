@@ -58,8 +58,10 @@ export async function startServer(framework = process.env.CHAT_FRAMEWORK ?? 'exp
     const app = express();
     app.use(express.json());
     app.use(express.urlencoded({ extended: false }));
-    app.use('/api/chat', chat.express());
-    app.post('/broadcasting/auth', chat.expressChannelAuth(), (_req: any, res: any) => res.status(403).json({ error: { code: 'forbidden', message: 'no' } }));
+    app.use('/api/chat', require('express-rate-limit').rateLimit({ windowMs: 60_000, limit: 5000 }), chat.express());
+    const { rateLimit } = require('express-rate-limit');
+    const limit = rateLimit({ windowMs: 60_000, limit: 1000 });
+    app.post('/broadcasting/auth', limit, chat.expressChannelAuth(), (_req: any, res: any) => res.status(403).json({ error: { code: 'forbidden', message: 'no' } }));
     const server = createServer(app);
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
     url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

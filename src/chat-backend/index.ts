@@ -199,6 +199,10 @@ export function createChatBackend<Req = any>(options: ChatBackendOptions<Req>): 
     try {
       const ctx = await context(req);
       if (!ctx) throw new ChatError(403, 'forbidden', 'Sign in first.');
+      if (limiter && options.rateLimit !== false) {
+        const wait = limiter.hit(`${ctx.tenant ?? ''}\u0000${ctx.user.id}\u0000r`, options.rateLimit?.readsPerMinute ?? 120);
+        if (wait > 0) throw new ChatError(429, 'rate_limited', 'Too many requests.', undefined, { 'Retry-After': String(wait) });
+      }
       return { status: 200, body: await service.authorizeChannel(ctx, String(fields.socket_id ?? ''), channel) };
     } catch (e) {
       if (!(e instanceof ChatError)) onError(e);
