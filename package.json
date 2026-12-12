@@ -33,7 +33,11 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./chat-backend": {
+      "types": "./dist/chat-backend/index.d.ts",
+      "default": "./dist/chat-backend/index.js"
+    }
   },
   "files": [
     "dist",
@@ -52,11 +56,33 @@
     "prepack": "npm run build"
   },
   "devDependencies": {
+    "@fastify/rate-limit": "^11.3.0",
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/express": "^5.0.6",
     "@types/node": "^22.20.5",
+    "@types/pg": "^8.23.1",
+    "better-sqlite3": "^13.2.0",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.6",
+    "fastify": "^5.12.9",
+    "kysely": "^0.28.20",
+    "mysql2": "^3.26.6",
+    "pg": "^8.23.1",
     "typescript": "^5.9.3"
   },
   "publishConfig": {
     "access": "public",
     "provenance": true
+  },
+  "peerDependencies": {
+    "kysely": ">=0.27.4 <0.30"
+  },
+  "peerDependenciesMeta": {
+    "kysely": {
+      "optional": true
+    }
+  },
+  "bin": {
+    "hibira-chat": "dist/chat-backend/cli.js"
   }
 }
