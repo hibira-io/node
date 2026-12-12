@@ -46,8 +46,9 @@ export async function startServer(framework = process.env.CHAT_FRAMEWORK ?? 'exp
     app.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string' }, (_r: any, body: string, done: any) =>
       done(null, Object.fromEntries(new URLSearchParams(body))),
     );
+    await app.register(require('@fastify/rate-limit'), { max: 5000, timeWindow: 60_000 });
     await app.register(chat.fastify(), { prefix: '/api/chat' });
-    app.post('/broadcasting/auth', chat.fastifyChannelAuth());
+    app.post('/broadcasting/auth', { config: { rateLimit: { max: 1000, timeWindow: 60_000 } } }, chat.fastifyChannelAuth());
     await app.listen({ port: 0, host: '127.0.0.1' });
     url = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
     close = async () => {
