@@ -7,6 +7,7 @@ dependencies and covers the products that the
 - **Chat API**: conversations with stored history, read receipts and offline push.
 - **Live Chat**: verified visitors for the Hibira Live Chat widget, with Express, Koa and Fastify middleware.
 - **Approvals**: ask a person for a decision from your app, an agent or a job, and read the answer.
+- **Customer-managed chat** (`@hibira-io/node/chat-backend`): a full chat backend on your own database, with Hibira carrying only realtime hints.
 
 For realtime events and channel auth, use `pusher` pointed at your Hibira
 host. For waiting rooms, use
@@ -61,6 +62,121 @@ cover the rest, and `hibira.chat.request('POST', '/conversations/order-1042/typi
 reaches any other route, signed. Clients receive `chat.*` events on
 `#server-to-user-<user_id>` after pusher-js `signin()`. See the
 [reference](https://hibira.io/chat-api/reference).
+
+## Customer-managed chat (your database)
+
+`@hibira-io/node/chat-backend` is a complete chat backend that keeps every
+conversation, member, message, read receipt and reaction **in your own
+database**, through your app's own [Kysely](https://kysely.dev) connection
+(PostgreSQL, MySQL/MariaDB or SQLite). Hibira only carries realtime hints
+(`seq`, `rev`, user IDs) on private channels, so message text never leaves
+your infrastructure. It needs Hibira Realtime (Channels) only: no Chat API
+subscription, no Hibira database.
+
+It serves the routes of the shared
+[customer-managed chat spec](https://github.com/hibira-io/chat-ui/tree/main/spec)
+(PROTOCOL v1.1), so [`@hibira-io/chat-ui`](https://github.com/hibira-io/chat-ui)
+and the other Hibira chat clients work against it, and it passes the spec's
+conformance suite on all three databases.
+
+| | Managed Chat (`hibira.chat`) | Customer-managed (`chat-backend`) |
+|---|---|---|
+| Messages stored in | Hibira | Your database |
+| Users | Hibira user tokens | Your app's auth (`resolveUser`) |
+| Crosses Hibira | Message content | Hints only |
+| Needs | Chat API plan | Realtime plan |
+
+```sh
+npm install @hibira-io/node kysely pg   # or mysql2, better-sqlite3
+```
+
+```ts
+import express from 'express';
+import { Kysely, PostgresDialect } from 'kysely';
+import { Pool } from 'pg';
+import { createChatBackend } from '@hibira-io/node/chat-backend';
+
+const db = new Kysely<any>({ dialect: new PostgresDialect({ pool: new Pool({ connectionString: process.env.DATABASE_URL }) }) });
+
+const chat = createChatBackend({
+  db,                                                   // your app's connection
+  resolveUser: (req) => req.user && { id: String(req.user.id), name: req.user.name },
+  // resolveTenant: (req) => req.user.teamId,           // optional: scope every query
+  // userNames: async (ids) => ...,                      // optional: names in member lists
+});
+await chat.migrate();                                   // or `npx hibira-chat sql` for your own migration tool
+
+const app = express();
+app.use(express.json(), express.urlencoded({ extended: false }));
+app.use('/api/chat', yourAuth, chat.express());
+app.post('/broadcasting/auth', yourAuth, chat.expressChannelAuth(), yourOtherChannels);
+```
+
+Fastify: `await app.register(chat.fastify(), { prefix: '/api/chat' })` and
+`app.post('/broadcasting/auth', chat.fastifyChannelAuth())` (register
+`@fastify/formbody` so pusher-js's form body is parsed). NestJS:
+[`@hibira-io/nestjs`](https://github.com/hibira-io/nestjs) `HibiraChatModule`.
+
+**Routes** (below your prefix): `GET /me`, `GET|POST /conversations`,
+`GET|PATCH /conversations/:id`, `GET|POST /conversations/:id/members`,
+`DELETE /conversations/:id/members/:user`, `GET|POST /conversations/:id/messages`
+(sync with `after` + `since_rev`, history with `before`),
+`PATCH|DELETE /conversations/:id/messages/:seq`,
+`POST|DELETE …/messages/:seq/reactions`, `POST …/read`, `POST …/typing`,
+`GET …/search?q=`. Errors are `{ "error": { "code", "message" } }`; non-members
+get 404.
+
+**Channels.** Each conversation is `private-chat.{id}`; each user also gets
+`private-chat-user.{id}` for their conversation list. `chat.expressChannelAuth()`
+signs them only for current members (and only for the user themselves), and
+calls `next()` for any other channel so your own authorizer handles those.
+Point pusher-js at your Hibira host with `channelAuthorization.endpoint =
+'/broadcasting/auth'`.
+
+**Delivery.** Every change writes its hint to `chat_outbox` in the same
+transaction as the change, so nothing is published for a rolled-back write.
+An outbox worker publishes at least once (lease-based claims, exponential
+backoff 1 s → 5 min with jitter, dead letter after 12 attempts). It runs in
+your app process by default; for several processes set `worker: false` and
+run `npx hibira-chat outbox:work` (or `chat.createWorker().start()`) where
+you want it. `npx hibira-chat outbox:status` shows pending and dead rows,
+`outbox:retry-dead` requeues them. Typing is ephemeral and published directly.
+A database error is an error: nothing ever falls back to Managed Chat.
+
+**Security.** Membership is checked on every route and channel; the
+conversation row is locked for each write (seq is gap-free); `client_id`
+makes sends idempotent; tenants are isolated; default limits are 30 writes and
+120 reads per user per minute (`rateLimit`). The package never logs message
+bodies or tokens. A policy hook (`authorize: (action, ctx, conversation) =>
+boolean`) can deny anything. `terminateConnectionsOnRemove: true` also ends a
+removed member's `pusher:signin` connections.
+
+**Tables** (prefix `chat_` by default, `tablePrefix` to change):
+`chat_conversations`, `chat_conversation_members`, `chat_messages`,
+`chat_reactions`, `chat_outbox`, plus `chat_migrations` for its own history.
+User IDs are strings, so integer, UUID and ULID keys all work; the package
+never creates a user table. Use Prisma, TypeORM or Drizzle for the rest of
+your app? `npx hibira-chat sql --dialect postgres` prints the DDL for your
+own migration, and the store works on any Kysely connection to the same
+database (Prisma users: `prisma-extension-kysely`). For another data layer,
+implement the `ChatStore` interface.
+
+**Features.** Core: direct (one per pair) and group conversations, roles
+(owner/admin/member), send, history, sync with edits/deletes/reactions,
+read receipts, unread counts, typing, idempotent send, outbox. Extended:
+replies (`reply_to`), reactions, search, metadata, mute, archive, system
+messages (`chat.service.systemMessage()`). Not yet: attachments, mentions,
+pins, forwarding, moderation reports, blocking, retention pruning of messages.
+Push previews, AI replies and translation are not part of this package;
+anything that would send content to an external service must stay opt-in.
+
+| | PostgreSQL 16–17 | MySQL 8.0–8.4 | MariaDB 10.11–11 | SQLite 3 |
+|---|---|---|---|---|
+| Kysely 0.28, 0.29 | ✓ | ✓ | ✓ | ✓ (better-sqlite3) |
+| Row lock per write | `FOR UPDATE` | `FOR UPDATE` | `FOR UPDATE` | single writer |
+
+Node 20 or newer for the chat backend (Kysely 0.29 and better-sqlite3 need 22).
+MySQL: create the pool with `timezone: 'Z'`.
 
 ## Live Chat
 
@@ -121,7 +237,9 @@ API errors throw `HibiraApiError` (`status` and `body`).
 
 ```sh
 npm install
-npm test
+npm test                                   # SQLite in memory
+CHAT_DB=postgres CHAT_DB_URL=postgres://… node --test build/test/chat-backend.test.js
+CHAT_CONFORMANCE=../chat-ui/spec/conformance/conformance.test.mjs node build/test/chat-backend/conformance.js
 ```
 
 ## 中文摘要
@@ -132,3 +250,4 @@ npm test
 - **Live Chat**：`liveChatUserHash()`、`liveChatIdentity()`、`liveChatScriptTag()` 讓登入使用者以驗證過的身分聊天；提供 Express、Koa、Fastify middleware。
 - **Approvals**：`hibira.approvals.request()` 發出需要人決定的請求，`wait()` 等待結果，`verifyApprovalCallback()` 驗證 `callback_url` 的簽名。
 - 安裝：`npm install @hibira-io/node`，設定 `HIBIRA_APP_ID` / `HIBIRA_KEY` / `HIBIRA_SECRET`，需要 Node 18 以上。即時事件請用 `pusher` 套件，等候室請用 `@hibira-io/waiting-room`。
+- **客戶自管聊天**（`@hibira-io/node/chat-backend`）：完整的聊天後端，對話、成員、訊息、已讀、表情全部存在你自己的資料庫（透過你 App 的 Kysely 連線，支援 PostgreSQL、MySQL/MariaDB、SQLite）。Hibira 只在私有頻道上傳送「有變更」的提示（seq、rev、使用者 ID），不傳訊息內容，也不需要 Chat API 方案。使用者驗證沿用你 App 既有的登入（`resolveUser`）。每次變更都在同一個交易裡寫入 outbox，由 worker 至少送達一次（租約、指數退避、dead letter），`npx hibira-chat outbox:status` 可查看。資料庫出錯就回報錯誤，絕不退回 Managed Chat。提供 Express、Fastify 路由，NestJS 請用 `@hibira-io/nestjs` 的 `HibiraChatModule`。通過 chat-ui 規格的相容性測試。

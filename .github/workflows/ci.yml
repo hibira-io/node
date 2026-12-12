@@ -7,6 +7,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # Shared spec: hibira-io/chat-ui spec/conformance (PROTOCOL v1.1). Bump with the spec.
+  CHAT_UI_SPEC_REF: 55cbb60882a16f2874409ad56aa1f592f5f8dafc
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -18,8 +22,56 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ matrix.node }}
-      - run: npm ci
+      # better-sqlite3 (dev only, for chat-backend tests) builds for Node 22+;
+      # on older Node the SQLite tests skip and the rest still runs.
+      - run: npm ci ${{ fromJSON(matrix.node) < 22 && '--ignore-scripts' || '' }}
       - run: npm test
       - run: npm run build
       - name: Package contents
         run: npm pack --dry-run
+
+  # Customer-managed chat (@hibira-io/node/chat-backend) on every database,
+  # both Kysely lines, Express and Fastify, plus the shared conformance suite.
+  chat-backend:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [sqlite, postgres, mysql, mariadb]
+        kysely: ["0.28", "0.29"]
+    env:
+      CHAT_DB: ${{ matrix.db == 'mariadb' && 'mysql' || matrix.db }}
+      CHAT_DB_URL: ${{ matrix.db == 'postgres' && 'postgres://postgres:postgres@127.0.0.1:5432/chat' || 'mysql://root:root@127.0.0.1:3306/chat' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: Start PostgreSQL 17
+        if: matrix.db == 'postgres'
+        run: |
+          docker run -d --name db -p 5432:5432 -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=chat postgres:17
+          for i in $(seq 1 60); do docker exec db pg_isready -U postgres && break; sleep 1; done
+      - name: Start MySQL 8.4
+        if: matrix.db == 'mysql'
+        run: |
+          docker run -d --name db -p 3306:3306 -e MYSQL_ROOT_PASSWORD=root -e MYSQL_DATABASE=chat mysql:8.4
+          for i in $(seq 1 90); do docker exec db mysql -uroot -proot -e 'select 1' chat >/dev/null 2>&1 && break; sleep 1; done
+      - name: Start MariaDB 11
+        if: matrix.db == 'mariadb'
+        run: |
+          docker run -d --name db -p 3306:3306 -e MARIADB_ROOT_PASSWORD=root -e MARIADB_DATABASE=chat mariadb:11
+          for i in $(seq 1 90); do docker exec db mariadb -uroot -proot -e 'select 1' chat >/dev/null 2>&1 && break; sleep 1; done
+      - run: npm ci
+      - run: npm install --no-save kysely@${{ matrix.kysely }}
+      - run: rm -rf build && npx tsc -p tsconfig.test.json
+      - name: Unit tests (store, service, outbox)
+        run: node --test build/test/chat-backend.test.js
+      - name: Fetch the conformance suite
+        run: curl -fsSL -o build/conformance.test.mjs "https://raw.githubusercontent.com/hibira-io/chat-ui/${CHAT_UI_SPEC_REF}/spec/conformance/conformance.test.mjs"
+      - name: Conformance (Express)
+        run: CHAT_FRAMEWORK=express CHAT_CONFORMANCE=build/conformance.test.mjs node build/test/chat-backend/conformance.js
+      - name: Conformance (Fastify)
+        run: CHAT_FRAMEWORK=fastify CHAT_CONFORMANCE=build/conformance.test.mjs node build/test/chat-backend/conformance.js
+      - name: DDL for other migration tools
+        run: npm run build && node dist/chat-backend/cli.js sql --dialect ${{ env.CHAT_DB }} > /dev/null
