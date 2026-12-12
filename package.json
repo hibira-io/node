@@ -1,6 +1,6 @@
 {
   "name": "@hibira-io/node",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Hibira server SDK for Node.js: Chat API, Live Chat verified visitors (Express, Fastify, Koa) and Hibira Approvals, with no dependencies",
   "keywords": [
     "hibira",
