@@ -68,7 +68,7 @@ jobs:
       - name: Unit tests (store, service, outbox)
         run: node --test build/test/chat-backend.test.js
       - name: Fetch the conformance suite
-        run: curl -fsSL -o build/conformance.test.mjs "https://raw.githubusercontent.com/hibira-io/chat-ui/${CHAT_UI_SPEC_REF}/spec/conformance/conformance.test.mjs"
+        run: curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o build/conformance.test.mjs "https://raw.githubusercontent.com/hibira-io/chat-ui/${CHAT_UI_SPEC_REF}/spec/conformance/conformance.test.mjs"
       - name: Conformance (Express)
         run: CHAT_FRAMEWORK=express CHAT_CONFORMANCE=build/conformance.test.mjs node build/test/chat-backend/conformance.js
       - name: Conformance (Fastify)
